@@ -1,55 +1,41 @@
 
 import os
-import sqlite3
-import hashlib
 import uuid
-from datetime import datetime, timezone
-from flask import Flask, request, render_template_string, redirect, url_for, flash
+
+from flask import (
+    Flask, request, redirect, url_for,
+    flash, render_template_string
+)
 from werkzeug.utils import secure_filename
 
-app = Flask(__name__)
+from database import (
+    init_database,
+    add_evidence,
+    get_all_evidence,
+    get_evidence,
+    add_custody_event,
+    get_custody_events
+)
 
-app.secret_key = os.environ.get("SECRET_KEY", "change-this-local-dev-key")
+from forensic_utils import (
+    calculate_sha256,
+    verify_file_integrity
+)
+
+app = Flask(__name__)
+app.secret_key = os.environ.get(
+    "SECRET_KEY", "local-development-key"
+)
+
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
 UPLOAD_FOLDER = "evidence_storage"
-DATABASE = "evidence.db"
-
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-
-
-def calculate_hash(file_path):
-    sha256 = hashlib.sha256()
-
-    with open(file_path, "rb") as file:
-        for chunk in iter(lambda: file.read(4096), b""):
-            sha256.update(chunk)
-
-    return sha256.hexdigest()
-
-
-def init_database():
-    with sqlite3.connect(DATABASE) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS evidence (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                case_id TEXT NOT NULL,
-                investigator TEXT NOT NULL,
-                filename TEXT NOT NULL,
-                stored_name TEXT NOT NULL,
-                sha256 TEXT NOT NULL,
-                uploaded_at TEXT NOT NULL
-            )
-        """)
 
 
 @app.route("/")
 def home():
-    with sqlite3.connect(DATABASE) as conn:
-        conn.row_factory = sqlite3.Row
-        records = conn.execute(
-            "SELECT * FROM evidence ORDER BY id DESC"
-        ).fetchall()
+    records = get_all_evidence()
 
     return render_template_string("""
     <!DOCTYPE html>
@@ -58,7 +44,7 @@ def home():
         <title>Digital Evidence Management</title>
         <style>
             body {
-                font-family: Arial;
+                font-family: Arial, sans-serif;
                 background: #f2f4f8;
                 margin: 40px;
             }
@@ -81,32 +67,52 @@ def home():
                 border-bottom: 1px solid #ddd;
                 text-align: left;
             }
+            .message {
+                color: green;
+                font-weight: bold;
+            }
         </style>
     </head>
     <body>
         <div class="container">
             <h1>Digital Evidence Management System</h1>
-            <p>Evidence acquisition and SHA-256 integrity tracking</p>
+            <p>Evidence handling and SHA-256 integrity tracking</p>
+
+            {% with messages = get_flashed_messages() %}
+                {% for message in messages %}
+                    <p class="message">{{ message }}</p>
+                {% endfor %}
+            {% endwith %}
 
             <h2>Register New Evidence</h2>
+
             <form action="/upload" method="POST"
                   enctype="multipart/form-data">
-                <input name="case_id" placeholder="Case ID" required>
-                <input name="investigator" placeholder="Investigator Name" required>
+
+                <input name="case_id"
+                       placeholder="Case ID" required>
+
+                <input name="investigator"
+                       placeholder="Investigator Name" required>
+
                 <br>
+
                 <input type="file" name="evidence" required>
+
                 <button type="submit">Upload Evidence</button>
             </form>
 
             <h2>Evidence Records</h2>
+
             <table>
                 <tr>
                     <th>ID</th>
                     <th>Case ID</th>
                     <th>Filename</th>
                     <th>SHA-256</th>
-                    <th>Action</th>
+                    <th>Actions</th>
                 </tr>
+
                 {% for item in records %}
                 <tr>
                     <td>{{ item.id }}</td>
@@ -115,6 +121,8 @@ def home():
                     <td>{{ item.sha256[:16] }}...</td>
                     <td>
                         <a href="/verify/{{ item.id }}">Verify</a>
+                        |
+                        <a href="/custody/{{ item.id }}">Custody Log</a>
                     </td>
                 </tr>
                 {% endfor %}
@@ -149,53 +157,103 @@ def upload():
     file_path = os.path.join(UPLOAD_FOLDER, stored_name)
 
     uploaded_file.save(file_path)
-    file_hash = calculate_hash(file_path)
 
-    timestamp = datetime.now(timezone.utc).isoformat()
+    try:
+        file_hash = calculate_sha256(file_path)
 
-    with sqlite3.connect(DATABASE) as conn:
-        conn.execute("""
-            INSERT INTO evidence
-            (case_id, investigator, filename, stored_name,
-             sha256, uploaded_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            case_id, investigator, original_name,
-            stored_name, file_hash, timestamp
-        ))
+        evidence_id = add_evidence(
+            case_id,
+            investigator,
+            original_name,
+            stored_name,
+            file_hash
+        )
 
-    flash("Evidence registered successfully.")
+        add_custody_event(
+            evidence_id,
+            "Evidence Uploaded",
+            investigator,
+            "Evidence registered and SHA-256 hash generated."
+        )
+
+        flash("Evidence registered successfully.")
+
+    except Exception:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+
+        app.logger.exception("Evidence registration failed")
+        flash("Evidence registration failed.")
+
     return redirect(url_for("home"))
 
 
 @app.route("/verify/<int:evidence_id>")
 def verify(evidence_id):
-    with sqlite3.connect(DATABASE) as conn:
-        conn.row_factory = sqlite3.Row
-        item = conn.execute(
-            "SELECT * FROM evidence WHERE id = ?",
-            (evidence_id,)
-        ).fetchone()
+    item = get_evidence(evidence_id)
 
     if item is None:
         return "Evidence record not found.", 404
 
-    file_path = os.path.join(UPLOAD_FOLDER, item["stored_name"])
+    file_path = os.path.join(
+        UPLOAD_FOLDER, item["stored_name"]
+    )
 
     if not os.path.isfile(file_path):
         return "Evidence file is missing.", 404
 
-    current_hash = calculate_hash(file_path)
-    status = "INTEGRITY VERIFIED" if current_hash == item["sha256"] else "INTEGRITY MISMATCH"
+    is_verified = verify_file_integrity(
+        file_path, item["sha256"]
+    )
 
-    return f"""
+    status = (
+        "INTEGRITY VERIFIED"
+        if is_verified
+        else "INTEGRITY MISMATCH"
+    )
+
+    return render_template_string("""
         <h1>Evidence Integrity Report</h1>
-        <p>File: {item['filename']}</p>
-        <p>Original SHA-256: {item['sha256']}</p>
-        <p>Current SHA-256: {current_hash}</p>
-        <h2>{status}</h2>
+        <p>Filename: {{ item.filename }}</p>
+        <p>Original SHA-256: {{ item.sha256 }}</p>
+        <h2>{{ status }}</h2>
         <a href="/">Back to Dashboard</a>
-    """
+    """, item=item, status=status)
+
+
+@app.route("/custody/<int:evidence_id>")
+def custody(evidence_id):
+    item = get_evidence(evidence_id)
+
+    if item is None:
+        return "Evidence record not found.", 404
+
+    events = get_custody_events(evidence_id)
+
+    return render_template_string("""
+        <h1>Chain of Custody</h1>
+        <p>Evidence: {{ item.filename }}</p>
+
+        <table border="1" cellpadding="10">
+            <tr>
+                <th>Action</th>
+                <th>Investigator</th>
+                <th>Event Time</th>
+                <th>Notes</th>
+            </tr>
+
+            {% for event in events %}
+            <tr>
+                <td>{{ event.action }}</td>
+                <td>{{ event.investigator }}</td>
+                <td>{{ event.event_time }}</td>
+                <td>{{ event.notes }}</td>
+            </tr>
+            {% endfor %}
+        </table>
+
+        <a href="/">Back to Dashboard</a>
+    """, item=item, events=events)
 
 
 @app.errorhandler(413)
@@ -205,4 +263,4 @@ def file_too_large(error):
 
 if __name__ == "__main__":
     init_database()
-    app.run(debug=True)
+    app.run(debug=False)
