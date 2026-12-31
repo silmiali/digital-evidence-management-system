@@ -1,0 +1,71 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Evidence Management System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <main class="container">
+        <header>
+            <h1>Digital Evidence Management</h1>
+            <p>Secure Evidence Handling & Integrity Verification</p>
+        </header>
+
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <p class="message">{{ message }}</p>
+            {% endfor %}
+        {% endwith %}
+
+        <section class="panel">
+            <h2>Register New Evidence</h2>
+
+            <form action="/upload" method="POST" enctype="multipart/form-data">
+                <input type="text" name="case_id" placeholder="Case ID" required>
+                <input type="text" name="investigator" placeholder="Investigator Name" required>
+                <input type="file" name="evidence" required>
+                <button type="submit">Upload Evidence</button>
+            </form>
+        </section>
+
+        <section class="panel">
+            <h2>Evidence Records</h2>
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Case ID</th>
+                            <th>Filename</th>
+                            <th>SHA-256</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in records %}
+                        <tr>
+                            <td>{{ item.id }}</td>
+                            <td>{{ item.case_id }}</td>
+                            <td>{{ item.filename }}</td>
+                            <td>{{ item.sha256[:16] }}...</td>
+                            <td>
+                                <a href="/verify/{{ item.id }}">Verify</a>
+                                <a href="/custody/{{ item.id }}">Custody Log</a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="5">No evidence records available.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</body>
+</html>
