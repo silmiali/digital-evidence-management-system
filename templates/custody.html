@@ -1,0 +1,57 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chain of Custody</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <main class="container">
+        <header>
+            <h1>Chain of Custody</h1>
+            <p>Digital Evidence Activity Records</p>
+        </header>
+
+        <section class="panel">
+            <h2>Evidence Details</h2>
+            <p><strong>Filename:</strong> {{ item.filename }}</p>
+            <p><strong>Case ID:</strong> {{ item.case_id }}</p>
+        </section>
+
+        <section class="panel">
+            <h2>Custody History</h2>
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Action</th>
+                            <th>Investigator</th>
+                            <th>Date & Time</th>
+                            <th>Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for event in events %}
+                        <tr>
+                            <td>{{ event.action }}</td>
+                            <td>{{ event.investigator }}</td>
+                            <td>{{ event.event_time }}</td>
+                            <td>{{ event.notes }}</td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="4">No custody records found.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <a href="/">Back to Dashboard</a>
+        </section>
+    </main>
+</body>
+</html>
