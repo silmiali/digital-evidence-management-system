@@ -1,0 +1,26 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Evidence Integrity Report</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <main class="container">
+        <section class="panel">
+            <h1>Evidence Integrity Report</h1>
+
+            <p><strong>Evidence:</strong> {{ item.filename }}</p>
+            <p><strong>Case ID:</strong> {{ item.case_id }}</p>
+            <p><strong>Original SHA-256:</strong></p>
+            <p>{{ item.sha256 }}</p>
+
+            <h2>{{ status }}</h2>
+
+            <a href="/">Back to Dashboard</a>
+        </section>
+    </main>
+</body>
+</html>
